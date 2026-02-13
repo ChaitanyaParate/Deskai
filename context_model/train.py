@@ -7,7 +7,7 @@ from model import ContextClassifier
 
 # ------------ Training loop -------------------
 
-DATA_PATH = "/media/chaitanyaparate/New Volume/Programming/Python/Deep_Learning/deskai/dataset/data.json"
+DATA_PATH = "/deskai/dataset/data.json"
 BATCH_SIZE = 8
 EPOCHS = 10
 LR = 1e-3
@@ -24,7 +24,7 @@ train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True)
 val_loader = DataLoader(val_ds, batch_size=BATCH_SIZE)
 
 
-encoder = SentenceTransformer("all-MiniLM-L6-v2")
+encoder = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 encoder.eval()
 for p in encoder.parameters():
     p.requires_grad = False

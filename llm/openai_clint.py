@@ -5,7 +5,7 @@ class OpenAIClient:
         self.client = OpenAI(api_key=api_key)
         self.model = model
 
-    def generate(self, prompt: str) -> str:
+    def generate_stream(self, prompt: str) -> str:
         resp = self.client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": prompt}],

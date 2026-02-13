@@ -5,3 +5,5 @@ sentence-transformers
 torch
 numpy
 openai
+google-genai
+pandas
