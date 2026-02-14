@@ -8,7 +8,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "context_classifier.pt"
-
+abs_model_path = BASE_DIR.parent / "all-MiniLM-L6-v2"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 THRESHOLD = 0.65
@@ -16,9 +16,11 @@ THRESHOLD = 0.65
 # ------------ Get Predictions -------------------
 class ContextInferencer:
     def __init__(self, model_path=MODEL_PATH):
+        
         self.encoder = SentenceTransformer(
-            "./all-MiniLM-L6-v2",
-            device=DEVICE
+            str(abs_model_path),
+            device=DEVICE,
+            local_files_only=True
         )
         self.encoder.eval()
 

@@ -12,7 +12,8 @@ from intent.router.router import route_intent
 from intent.executor.executor import execute_intent
 
 SOCKET_PATH = os.path.expanduser("~/.local/share/deskai/deskai.sock")
-
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 def socket_server():
     socket_dir = os.path.dirname(SOCKET_PATH)

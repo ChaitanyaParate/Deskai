@@ -1,7 +1,6 @@
 import os
 from llm.local import LocalLLM
-from llm.genai_clint import GeminiClient
-from llm.openai_clint import OpenAIClient
+
 import pandas as pd
 import socket
 
@@ -16,6 +15,10 @@ def check_internet(host="8.8.8.8", port=53, timeout=3):
     except socket.error as ex:
         print(f"Connection error: {ex}")
         return False
+
+if(check_internet):
+    from llm.genai_clint import GeminiClient
+    from llm.openai_clint import OpenAIClient
 
 
 def get_llm():
