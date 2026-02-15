@@ -22,5 +22,13 @@ class GlobalState:
         self.last_text_hash: Optional[str] = None
         self.last_context: Optional[ScreenContext] = None
 
+class InternetState:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.internet: bool
+
+
 
 shared_data = GlobalState()
+
+int_state = InternetState()

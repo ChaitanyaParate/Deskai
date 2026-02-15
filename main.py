@@ -11,6 +11,8 @@ from state import shared_data
 from intent.router.router import route_intent
 from intent.executor.executor import execute_intent
 
+from daemon.internet_check import check_internet
+
 SOCKET_PATH = os.path.expanduser("~/.local/share/deskai/deskai.sock")
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -94,6 +96,9 @@ def ollama_running():
 def main():
     
     threading.Thread(target=run_daemon, daemon=True).start()
+    time.sleep(1)
+
+    threading.Thread(target=check_internet, daemon=True).start()
     time.sleep(1)
 
     if not ollama_running():
