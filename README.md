@@ -44,7 +44,7 @@ Most AI assistants:
 - Are UI-heavy and slow for developers
 
 DeskAI is different:
-- 100% local
+- can run 100% locally
 - CLI-first
 - Streaming responses
 - Deep OS integration
@@ -76,15 +76,16 @@ deskai CLI
    v
 DeskAI Daemon
    |
-   | subprocess
-   v
-Local LLM Runtime (Ollama)
+   | subprocess ───────────────|
+   v                           v
+Local LLM Runtime (Ollama)  Online API(OpenAI/Genimi)
 ```
 
 ### Runtime Flow
 
 1. systemd starts DeskAI on login
 2. Daemon initializes context loop
+3. Daemon initializes internet check loop
 3. CLI connects via socket
 4. Intent is inferred and routed
 5. LLM streams tokens
@@ -95,16 +96,20 @@ Local LLM Runtime (Ollama)
 
 ## Tech Stack
 
+## Tech Stack
+
 | Layer | Technology |
-|-----|------------|
-| Language | Python 3.10+ (tested on 3.10–3.12)|
-| Display Server | X11 |
-| LLM Runtime | Ollama |
-| Ollama | v0.1+ |
-| IPC | UNIX domain sockets |
-| Service Manager | systemd (user) |
-| Environment | Python venv |
+|------|------------|
+| Language | Python 3.10+ (tested on 3.10–3.12) |
 | OS | Linux |
+| Display Server | X11 |
+| Runtime | Python venv |
+| OCR | Tesseract |
+| ML / Embeddings | PyTorch, SentenceTransformers |
+| LLM (Offline) | Ollama (phi3:mini / mistral) |
+| LLM (Online) | OpenAI API / Gemini API (optional) |
+| IPC | UNIX domain sockets |
+| Service Manager | systemd (user service) |
 
 ---
 
@@ -116,15 +121,20 @@ A persistent global state tracks:
 - Window Under Cursor
 - Text streaks
 - Last interaction metadata
+- Internet status
 
 ### Streaming First
 Responses are streamed token-by-token.  
 No buffering. No waiting for full output.
 
-### Local-Only
-No HTTP APIs, no telemetry, no cloud calls.
+### Privacy (Local-First)
 
----
+By default, DeskAI runs fully locally:
+- No telemetry
+- No background analytics
+- No external HTTP calls (offline mode)
+
+If you enable an online LLM provider (OpenAI / Gemini), DeskAI will send only the captured OCR text + context needed for the requested task.
 
 ## Installation
 
@@ -145,18 +155,18 @@ chmod +x install.sh
 ./install.sh
 ```
 
-### What install.sh Does
+### What `install.sh` Does
 
-- Creates Python venv (`desk/`)
-- Installs dependencies
-- Installs Ollama if missing
-- Starts Ollama server
-- Pulls required LLM model
-- Installs systemd user services
-- Enables auto-start
-- Installs `deskai` CLI
-
----
+- Creates a Python virtual environment (`./venv/`)
+- Installs all Python dependencies (`requirements.txt`)
+- Installs Ollama (only if missing)
+- Starts the Ollama server (`ollama serve`) in the background
+- Waits until the Ollama API is reachable
+- Pulls the default local model (`phi3:mini`)
+- Installs `deskai.service` and `ollama.service` into `~/.config/systemd/user/`
+- Reloads systemd, enables the services, and starts DeskAI automatically on login
+- Installs the `deskai` CLI wrapper into `~/.local/bin/deskai`
+- Prompts the user for an API key (for optional online LLM mode) and stores it for runtime usage
 
 ## Commands & CLI Usage
 
@@ -242,8 +252,9 @@ deskai/
 │   └── type.py
 │
 ├── daemon/
-│   └── loop.py
-
+│   ├── loop.py
+│   └── internet_check.py
+│
 ├── dataset/
 │   └── data.json
 
@@ -261,6 +272,7 @@ deskai/
 │
 ├── llm/
 │   ├── factory.py
+│   ├── genai_clint.py
 │   ├── local.py
 │   └── openai_client.py
 │
@@ -269,18 +281,19 @@ deskai/
 │   ├── postprocess.py
 │   └── types.py
 │
+├── clint.py
 ├── deskai.sh        # CLI wrapper
 ├── install.sh       # Installer
 ├── deskai.service   # systemd service
 ├── ollama.service
-└── requirements.txt
+├── requirements.txt
+├── state.py
+└── main.py
 ```
 
 ---
 
 ## Development Notes
-
-- Cloud LLM clients exist but are currently unused and disabled; the system operates entirely in local-only mode.
 
 This project intentionally avoids:
 - Framework-heavy abstractions
@@ -305,7 +318,6 @@ It focuses on:
 
 ## Future Work
 
-- Optional cloud-backed inference path integrated behind the existing LLM runtime interface
 - Lightweight GUI overlay as an alternate client to the existing daemon
 - Plugin-based intent system with explicit isolation boundaries
 - Multi-model routing within the daemon for heterogeneous workloads

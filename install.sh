@@ -25,18 +25,15 @@ echo "[deskai] Installing dependencies..."
 "$INSTALL_DIR/venv/bin/pip" install --upgrade pip
 "$INSTALL_DIR/venv/bin/pip" install -r requirements.txt
 
-# --- API Key Configuration (Optional) ---
 echo "[deskai] Configuring API keys..."
 
-# 1. Google Gemini Key
 read -p "Enter Google Gemini Key (optional, press Enter to skip): " GENAI_KEY
 if [[ -n "$GENAI_KEY" ]]; then
-    # -i.bak creates a backup file just in case
+    
     sed -i "s/^genai,.*/genai,$GENAI_KEY/" key.csv
     echo "[deskai] Gemini key updated."
 fi
 
-# 2. OpenAI Key
 read -p "Enter OpenAI Key (optional, press Enter to skip): " OPENAI_KEY
 if [[ -n "$OPENAI_KEY" ]]; then
     sed -i "s/^openai,.*/openai,$OPENAI_KEY/" key.csv
