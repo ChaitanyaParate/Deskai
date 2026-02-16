@@ -105,5 +105,8 @@ systemctl --user daemon-reload
 systemctl --user enable deskai.service
 systemctl --user restart deskai.service
 
+sleep 6
+
 echo "[deskai] Installation complete."
 echo "[deskai] Logs: journalctl --user -u deskai -f"
+systemctl --user restart deskai.service
