@@ -1,27 +1,22 @@
-import os
 from llm.local import LocalLLM
-
-import pandas as pd
-import socket
-
 
 from llm.genai_clint import GeminiClient
 from llm.openai_clint import OpenAIClient
 
+import csv
+import os
 
 def get_llm():
+    keys = {}
+    with open("llm_providers.csv") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            keys[row["Agent"]] = row["Key"].strip()
 
-    df = pd.read_csv("key.csv")
-    df["Key"] = df["Key"].fillna("").astype(str).str.strip()
-
-    genai_key = df.loc[df["Agent"].eq("genai"), "Key"].iloc[0]
-    if genai_key:
-        return GeminiClient(api_key=genai_key)
-
-    openai_key = df.loc[df["Agent"].eq("openai"), "Key"].iloc[0]
-    if openai_key:
-        return OpenAIClient(api_key=openai_key)
-
+    if keys.get("genai"):
+        return GeminiClient(api_key=keys["genai"])
+    if keys.get("openai"):
+        return OpenAIClient(api_key=keys["openai"])
     return LocalLLM()
 
 def get_local_llm():

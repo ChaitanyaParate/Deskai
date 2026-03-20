@@ -13,13 +13,22 @@ cd "$INSTALL_DIR"
 
 sudo apt install git-lfs
 git lfs install
-git clone https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+if [ ! -d "all-MiniLM-L6-v2" ]; then
+    git clone https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+else
+    echo "[deskai] Model directory already exists, skipping clone."
+fi
 
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 
-echo "[deskai] Creating virtual environment..."
-python3 -m venv venv
+if [ ! -d "venv" ] || [ ! -f "venv/bin/pip" ]; then
+    echo "[deskai] Creating virtual environment..."
+    rm -rf venv
+    python3 -m venv venv
+else
+    echo "[deskai] Venv already exists, skipping."
+fi
 
 echo "[deskai] Installing dependencies..."
 "$INSTALL_DIR/venv/bin/pip" install --upgrade pip
@@ -28,17 +37,29 @@ echo "[deskai] Installing dependencies..."
 echo "[deskai] Configuring API keys..."
 
 read -p "Enter Google Gemini Key (optional, press Enter to skip): " GENAI_KEY
-if [[ -n "$GENAI_KEY" ]]; then
-    
-    sed -i "s/^genai,.*/genai,$GENAI_KEY/" key.csv
-    echo "[deskai] Gemini key updated."
-fi
-
 read -p "Enter OpenAI Key (optional, press Enter to skip): " OPENAI_KEY
-if [[ -n "$OPENAI_KEY" ]]; then
-    sed -i "s/^openai,.*/openai,$OPENAI_KEY/" key.csv
-    echo "[deskai] OpenAI key updated."
-fi
+
+"$INSTALL_DIR/venv/bin/python3" -c "
+import csv, sys
+
+genai_key = sys.argv[1]
+openai_key = sys.argv[2]
+path = 'llm_providers.csv'
+
+with open(path) as f:
+    rows = list(csv.DictReader(f))
+
+for row in rows:
+    if row['Agent'] == 'genai' and genai_key:
+        row['Key'] = genai_key
+    if row['Agent'] == 'openai' and openai_key:
+        row['Key'] = openai_key
+
+with open(path, 'w', newline='') as f:
+    writer = csv.DictWriter(f, fieldnames=['Agent', 'Key'])
+    writer.writeheader()
+    writer.writerows(rows)
+" "$GENAI_KEY" "$OPENAI_KEY"
 
 echo "[deskai] Configuration complete."
 # ------------------------------
@@ -106,4 +127,3 @@ sleep 6
 
 echo "[deskai] Installation complete."
 echo "[deskai] Logs: journalctl --user -u deskai -f"
-systemctl --user restart deskai.service
