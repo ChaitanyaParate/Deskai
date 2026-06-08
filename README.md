@@ -78,7 +78,7 @@ DeskAI Daemon
    |
    | subprocess ───────────────|
    v                           v
-Local LLM Runtime (Ollama)  Online API(OpenAI/Genimi)
+Local LLM Runtime (Ollama)  Online API(OpenAI/Gemini)
 ```
 
 ### Runtime Flow
@@ -86,15 +86,13 @@ Local LLM Runtime (Ollama)  Online API(OpenAI/Genimi)
 1. systemd starts DeskAI on login
 2. Daemon initializes context loop
 3. Daemon initializes internet check loop
-3. CLI connects via socket
-4. Intent is inferred and routed
-5. LLM streams tokens
-6. Tokens are forwarded to CLI
-7. Client exits, daemon stays alive
+4. CLI connects via socket
+5. Intent is inferred and routed
+6. LLM streams tokens
+7. Tokens are forwarded to CLI
+8. Client exits, daemon stays alive
 
 ---
-
-## Tech Stack
 
 ## Tech Stack
 
@@ -106,7 +104,7 @@ Local LLM Runtime (Ollama)  Online API(OpenAI/Genimi)
 | Runtime | Python venv |
 | OCR | Tesseract |
 | ML / Embeddings | PyTorch, SentenceTransformers |
-| LLM (Offline) | Ollama (phi3:mini / mistral) |
+| LLM (Offline) | Ollama (phi3:mini) |
 | LLM (Online) | OpenAI API / Gemini API (optional) |
 | IPC | UNIX domain sockets |
 | Service Manager | systemd (user service) |
@@ -177,12 +175,11 @@ Reads the current ScreenContext.
 Commands demonstrate intent routing and streaming execution rather than end-user features.
 
 ```bash
-
 deskai stream summarize
 deskai stream explain_error
-deskai stream search
-
 ```
+
+> **Note:** `deskai stream search` is currently under development and not yet functional.
 
 ### Check Service
 
@@ -235,9 +232,10 @@ They are enabled automatically and start on login.
 
 ```
 deskai/
-├── main.py          
-├── client.py        
-├── state.py         
+├── main.py
+├── client.py
+├── state.py
+├── llm_providers.csv    # API key config (genai / openai)
 │
 ├── capture/
 │   ├── backend.py
@@ -245,6 +243,7 @@ deskai/
 │   └── windows.py
 │
 ├── context_model/
+│   ├── context_classifier.pt  # trained model weights
 │   ├── dataset.py
 │   ├── infer.py
 │   ├── model.py
@@ -257,38 +256,40 @@ deskai/
 │
 ├── dataset/
 │   └── data.json
-
+│
 ├── intent/
 │   ├── router/
-│   │    └── router.py
-│   │  
+│   │   └── router.py
 │   └── executor/
 │       ├── handlers/
 │       │   ├── explain_error.py
 │       │   ├── summarize.py
 │       │   └── search.py
-│       │
 │       └── executor.py
 │
 ├── llm/
 │   ├── factory.py
 │   ├── genai_clint.py
 │   ├── local.py
-│   └── openai_client.py
+│   └── openai_clint.py
 │
 ├── ocr/
 │   ├── engine.py
 │   ├── postprocess.py
 │   └── types.py
 │
-├── clint.py
-├── deskai.sh        # CLI wrapper
-├── install.sh       # Installer
-├── deskai.service   # systemd service
+├── tools/               # development / debug utilities
+│   ├── data_generator.py
+│   ├── dataset_test.py
+│   ├── debug_capture.py
+│   ├── infer_test.py
+│   └── req.py
+│
+├── deskai.sh            # CLI wrapper
+├── install.sh           # Installer
+├── deskai.service       # systemd service
 ├── ollama.service
-├── requirements.txt
-├── state.py
-└── main.py
+└── requirements.txt
 ```
 
 ---
