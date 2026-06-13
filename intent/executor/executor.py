@@ -32,19 +32,15 @@ def _get_llm():
 def execute_intent(intent, context):
     print(f"[deskai] worker executed")
     llm = _get_llm()
-    if intent == "summarize":
 
-        for chunk in handle_summarize(context, llm):
-            yield chunk
+    # intent from router may be a list [name, params] for search
+    intent_name = intent[0] if isinstance(intent, list) else intent
 
-    if intent == "explain_error":
-        
-        for chunk in handle_explain_error(context, llm):
-            yield chunk
+    if intent_name == "summarize":
+        yield from handle_summarize(context, llm)
 
-    if intent == "search":
+    elif intent_name == "explain_error":
+        yield from handle_explain_error(context, llm)
 
-        for chunk in handle_search(context, llm):
-            yield chunk
-
-    return None
+    elif intent_name == "search":
+        yield from handle_search(context, llm)

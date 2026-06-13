@@ -25,7 +25,7 @@ class GlobalState:
 class InternetState:
     def __init__(self):
         self.lock = threading.Lock()
-        self.internet: bool
+        self.internet: bool = False
 
 
 

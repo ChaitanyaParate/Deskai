@@ -56,10 +56,11 @@ def socket_server():
                 if not text:
                     conn.sendall(b"No text available\n")
                     conn.close()
-                    return
+                    continue
                 if intent == "Noop":
                     conn.sendall(b"\n[deskai] Incorrect Command\n")
-                    sys.exit(1)
+                    conn.close()
+                    continue
                 try:
                     conn.sendall(b"[deskai] streaming started\n")
                     for chunk in execute_intent(intent, {"text": text}):

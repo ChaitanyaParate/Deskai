@@ -10,7 +10,11 @@ def check_internet(host="8.8.8.8", port=53, timeout=3):
 
         try:
             socket.setdefaulttimeout(timeout)
-            socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect((host, port))
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.connect((host, port))
+            finally:
+                s.close()
             with int_state.lock:
                 int_state.internet = True
             status = True
