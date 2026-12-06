@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from daemon.loop import run_daemon
+from daemon.http_bridge import run_http_bridge
 from state import shared_data
 from intent.router.router import route_intent
 from intent.executor.executor import execute_intent
@@ -34,46 +35,58 @@ def socket_server():
     while True:
         try:
             conn, _ = server.accept()
-            command = conn.recv(1024).decode().strip()
-
-            if command == "exit":
-                conn.sendall(b"shutting down\n")
-                conn.close()
-                os._exit(0)
-
-            elif command == "read":
-                with shared_data.lock:
-                    value = shared_data.value
-                    context = shared_data.context.label if shared_data.context else None
-                conn.sendall(f"value={value}, context={context}\n".encode())
-            
-            elif command.split(' ')[0] == "stream":
-
-                with shared_data.lock:
-                    intent = route_intent(command.split(' ')[1], shared_data.context)
-                    text = [shared_data.text, shared_data.context]
-
-                if not text:
-                    conn.sendall(b"No text available\n")
-                    conn.close()
+            try:
+                command = conn.recv(1024).decode().strip()
+                if not command:
                     continue
-                if intent == "Noop":
-                    conn.sendall(b"\n[deskai] Incorrect Command\n")
-                    conn.close()
-                    continue
+
+                if command == "exit":
+                    conn.sendall(b"shutting down\n")
+                    os._exit(0)
+
+                elif command == "read":
+                    with shared_data.lock:
+                        value = shared_data.value
+                        context = shared_data.context.label if shared_data.context else None
+                        window_title = shared_data.window_title
+                    conn.sendall(
+                        f"value={value}, context={context}, window={window_title}\n".encode()
+                    )
+
+                else:
+                    parts = command.split(maxsplit=1)
+                    if parts[0] == "stream":
+                        if len(parts) < 2 or not parts[1].strip():
+                            conn.sendall(b"[deskai] Missing task\n")
+                            continue
+
+                        task = parts[1].strip()
+                        with shared_data.lock:
+                            raw_text = shared_data.text
+                            ctx = shared_data.context
+                            intent = route_intent(task, ctx)
+                            text = [raw_text, ctx]
+
+                        if not raw_text:
+                            conn.sendall(b"No text available\n")
+                            continue
+                        if intent == "Noop":
+                            conn.sendall(b"\n[deskai] Incorrect Command\n")
+                            continue
+                        try:
+                            conn.sendall(b"[deskai] streaming started\n")
+                            for chunk in execute_intent(intent, {"text": text}):
+                                conn.sendall(chunk.encode())
+
+                            conn.sendall(b"\n[deskai] streaming complete\n")
+                        except BrokenPipeError:
+                            print("[deskai] client disconnected, stopping stream")
+            finally:
                 try:
-                    conn.sendall(b"[deskai] streaming started\n")
-                    for chunk in execute_intent(intent, {"text": text}):
-                        conn.sendall(chunk.encode())
-
-                    conn.sendall(b"\n[deskai] streaming complete\n")
-                except BrokenPipeError:
-                    print("[deskai] client disconnected, stopping stream")
                     conn.close()
-
-                conn.close()
+                except OSError:
+                    pass
         except KeyboardInterrupt:
-            
             print("[deskai] Exit")
             sys.exit(1)
             
@@ -104,6 +117,8 @@ def main():
 
     if not ollama_running():
         start_ollama()
+
+    threading.Thread(target=run_http_bridge, daemon=True).start()
     
     socket_server()
 

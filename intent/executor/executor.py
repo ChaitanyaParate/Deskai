@@ -11,22 +11,30 @@ from state import int_state
 _llm = None
 _online_llm = None
 
-def _get_llm():
+def get_active_llm(force_local: bool = False):
+    """Return the active LLM client, optionally forcing local Ollama inference."""
     global _llm
     global _online_llm
-    if _llm is None or _online_llm is None:
+    if _llm is None:
+        _llm = get_local_llm()
+    if force_local:
+        print("Local Model Initiated", flush=True)
+        return _llm
 
+    if _online_llm is None:
         _online_llm = get_llm()
 
-        _llm = get_local_llm()
     with int_state.lock:
-        
         if int_state.internet:
             print("Online API Initiated", flush=True)
             return _online_llm
         else:
             print("Local Model Initiated", flush=True)
             return _llm
+
+
+def _get_llm(force_local: bool = False):
+    return get_active_llm(force_local=force_local)
 
 
 def execute_intent(intent, context):

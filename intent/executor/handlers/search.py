@@ -1,16 +1,12 @@
 import webbrowser
 import urllib.parse
 
-def handle_search(payload):
+def handle_search(payload, llm=None):
     query = payload.get("query", "")
     if not query:
-        return None
+        yield "No search query provided.\n"
+        return
 
     url = "https://www.google.com/search?q=" + urllib.parse.quote(query)
     webbrowser.open(url)
-
-    return {
-        "type": "action",
-        "action": "open_browser",
-        "query": query
-    }
+    yield f"Opened browser search for: {query}\n"

@@ -1,6 +1,7 @@
 [Unit]
 Description=DeskAI Service
-After=network.target ollama.service
+After=graphical-session.target network.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
@@ -10,4 +11,4 @@ Restart=always
 RestartSec=5
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

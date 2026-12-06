@@ -7,14 +7,26 @@ SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 echo "[deskai] Installing to $INSTALL_DIR"
 
 mkdir -p "$INSTALL_DIR"
-rsync -a --delete . "$INSTALL_DIR"
+rsync -a --delete \
+  --exclude='.git' \
+  --exclude='venv' \
+  --exclude='all-MiniLM-L6-v2' \
+  --exclude='confi.txt' \
+  --exclude='llm_providers.csv' \
+  . "$INSTALL_DIR"
+
+if [ ! -f "$INSTALL_DIR/llm_providers.csv" ] && [ -f "llm_providers.csv" ]; then
+  cp llm_providers.csv "$INSTALL_DIR/llm_providers.csv"
+fi
+rm -rf "$INSTALL_DIR/.git"
 
 cd "$INSTALL_DIR"
 
 sudo apt install git-lfs
 git lfs install
 if [ ! -d "all-MiniLM-L6-v2" ]; then
-    git clone https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+    git clone --depth 1 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+    rm -rf all-MiniLM-L6-v2/.git
 else
     echo "[deskai] Model directory already exists, skipping clone."
 fi
@@ -32,6 +44,7 @@ fi
 
 echo "[deskai] Installing dependencies..."
 "$INSTALL_DIR/venv/bin/pip" install --upgrade pip
+"$INSTALL_DIR/venv/bin/pip" install --index-url https://download.pytorch.org/whl/cpu torch
 "$INSTALL_DIR/venv/bin/pip" install -r requirements.txt
 
 echo "[deskai] Configuring API keys..."

@@ -2,15 +2,15 @@ import socket
 import time
 
 from state import int_state
-status = True
-def check_internet(host="8.8.8.8", port=53, timeout=3):
 
-    while(True):
+def check_internet(host="8.8.8.8", port=53, timeout=3):
+    status = True
+    while True:
         time.sleep(2)
 
         try:
-            socket.setdefaulttimeout(timeout)
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(timeout)
             try:
                 s.connect((host, port))
             finally:

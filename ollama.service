@@ -3,7 +3,7 @@ Description=Ollama LLM Server
 After=network.target
 
 [Service]
-ExecStart=/usr/bin/ollama serve
+ExecStart=/usr/bin/env ollama serve
 Restart=always
 RestartSec=3
 

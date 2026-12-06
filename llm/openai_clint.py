@@ -5,10 +5,16 @@ class OpenAIClient:
         self.client = OpenAI(api_key=api_key)
         self.model = model
 
-    def generate_stream(self, prompt: str) -> str:
-        resp = self.client.chat.completions.create(
+    def generate_stream(self, prompt: str):
+        stream = self.client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2,
+            stream=True,
         )
-        return resp.choices[0].message.content.strip()
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta and delta.content:
+                yield delta.content

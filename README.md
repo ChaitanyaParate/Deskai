@@ -1,148 +1,149 @@
 # DeskAI
 
-DeskAI is a **local-first desktop intelligence daemon** that continuously observes your active desktop context and allows you to interact with it using natural language via a lightweight CLI. 
-It runs fully **offline**, powered by **local LLMs through Ollama**, and is designed to behave like a background system service rather than a typical app.
+DeskAI is a **local-first desktop intelligence daemon** that continuously observes your active desktop context on X11 and exposes it to both a lightweight CLI (`deskai`) and an OpenAI/Ollama-compatible local HTTP bridge for on-screen overlays such as [Definer](https://github.com/lumetrium/definer).
 
-This project intentionally focuses on **systems-level engineering**: IPC, background services, streaming inference, and OS integration.
+It runs fully **offline** by default using **local LLMs through Ollama** (`phi3:mini`), with automatic online routing to **Gemini / OpenAI** when configured and connected, and is designed as a background `systemd` user service rather than a heavy standalone GUI app.
 
 ---
 
 ## Table of Contents
-- Overview
-- Why DeskAI
-- Architecture
-- Tech Stack
-- Core Concepts
-- Installation
-- Usage
-- Services & Startup
-- Error Handling Philosophy
-- Project Structure
-- Development Notes
-- Future Work
-- License
+- [Overview](#overview)
+- [Why DeskAI?](#why-deskai)
+- [Architecture](#architecture)
+- [Tech Stack](#tech-stack)
+- [Core Concepts](#core-concepts)
+- [Installation](#installation)
+- [Commands & CLI Usage](#commands--cli-usage)
+- [Definer Desktop Integration](#definer-desktop-integration)
+- [Configuration & Environment Variables](#configuration--environment-variables)
+- [Services & Startup](#services--startup)
+- [Testing](#testing)
+- [Error Handling Philosophy](#error-handling-philosophy)
+- [Project Structure](#project-structure)
+- [Known Limitations](#known-limitations)
+- [Future Work](#future-work)
+- [License](#license)
 
 ---
 
 ## Overview
 
 DeskAI runs as a **user-level daemon** that:
-- Tracks desktop context (window under cursor, screen state, text signals)
-- Routes user intents from a CLI
-- Streams responses from a locally running LLM
-- Automatically starts on login
-
-The user interacts with DeskAI through the `deskai` command without worrying about starting servers or managing processes.
+- Tracks your active non-overlay desktop window (`window_id`, `window_title`, workspace context, and visible OCR text)
+- Skips redundant OCR on static screens using lightweight `64×64` frame-change detection
+- Routes intents from the `deskai` CLI over a UNIX domain socket
+- Serves a local OpenAI-compatible and Ollama-discoverable streaming HTTP bridge (`http://127.0.0.1:8765`) for [Definer](https://github.com/lumetrium/definer) and other clients
+- Automatically saves context-aware Markdown study notes organized by document name (`~/DeskAI_Notes/`)
+- Automatically starts on login via `systemd`
 
 ---
 
 ## Why DeskAI?
 
 Most AI assistants:
-- Depend on cloud APIs
-- Have no awareness of your desktop
-- Are UI-heavy and slow for developers
+- Depend exclusively on cloud APIs
+- Have no awareness of the PDF, code editor, or terminal currently on your screen
+- Require switching windows to copy-paste terms into a browser
 
-DeskAI is different:
-- can run 100% locally
-- CLI-first
-- Streaming responses
-- Deep OS integration
-
-It is meant to feel like a **system utility**, not an app.
+DeskAI + [Definer](https://github.com/lumetrium/definer) keeps everything on-screen:
+- Highlight any term in a PDF, editor, or browser (no window switching)
+- Definer displays the floating popup, follow-up chat, and built-in reader UI
+- DeskAI injects the surrounding page/window OCR context behind the scenes and streams the answer from local Ollama or cloud APIs
 
 ---
-## What this project demonstrates
 
-- Design of long-running user-level Linux daemons
-- systemd user service configuration and lifecycle management
-- Client–daemon IPC using UNIX domain sockets
-- Token-level streaming pipelines with fault-tolerant client handling
-- Local-first system design with zero cloud dependencies
+## What This Project Demonstrates
+
+- Design of long-running user-level Linux daemons (`systemd --user`)
+- Dual IPC: UNIX domain sockets for CLI streaming + `ThreadingHTTPServer` SSE bridge for GUI clients
+- In-memory X11 window capture (`python-xlib` + NumPy/OpenCV) with zero temporary disk writes
+- Frame-change diffing (`64×64` grayscale fingerprinting) to skip redundant Tesseract OCR subprocesses
+- On-device PyTorch + SentenceTransformers context classification with streak-based hysteresis
+- Local-first inference with automatic online/offline routing and Markdown note persistence
 
 ---
+
 ## Architecture
 
-DeskAI uses a daemon–client architecture with UNIX domain sockets to decouple long-running system state from short-lived CLI invocations.
+DeskAI decouples long-running desktop perception state from short-lived CLI commands and on-screen popup queries:
 
-
-```
-User Command
-   |
-   v
-deskai CLI
-   |
-   | UNIX socket
-   v
-DeskAI Daemon
-   |
-   | subprocess ───────────────|
-   v                           v
-Local LLM Runtime (Ollama)  Online API(OpenAI/Gemini)
+```text
+  User CLI (`deskai`)                  On-Screen Overlay (Definer / HTTP Clients)
+          |                                              |
+          | UNIX socket                                  | HTTP + SSE (127.0.0.1:8765)
+          v                                              v
+   +------------------------------------------------------------+
+   |                     DeskAI Daemon (main.py)                |
+   |                                                            |
+   |  Perception Loop (2s)         GlobalState + InternetState  |
+   |   ├─ X11 window & frame        ├─ Active window title/ID   |
+   |   ├─ Definer overlay filter    ├─ Visible OCR text (3000c) |
+   |   ├─ 64x64 frame-diff skip     ├─ ScreenContext + streak   |
+   |   └─ Tesseract + PyTorch       └─ Online/offline status    |
+   +------------------------------------------------------------+
+            |                               |                |
+            v                               v                v
+   Local LLM (Ollama)            Cloud APIs (Optional)   ~/DeskAI_Notes/
+   phi3:mini (keep_alive=30m)     Gemini / OpenAI        <document>.md
 ```
 
 ### Runtime Flow
 
-1. systemd starts DeskAI on login
-2. Daemon initializes context loop
-3. Daemon initializes internet check loop
-4. CLI connects via socket
-5. Intent is inferred and routed
-6. LLM streams tokens
-7. Tokens are forwarded to CLI
-8. Client exits, daemon stays alive
+1. `systemd` starts `deskai.service` on login (spawning `ollama serve` if not already running).
+2. Perception thread captures the window under the cursor (ignoring Definer's search/options overlays), skips unchanged frames, runs Tesseract OCR on changes, and classifies workspace context (`pdf`, `code_editor`, `terminal`, `browser`, `unknown`).
+3. Internet watcher thread probes connectivity every 2 seconds.
+4. Both the UNIX socket server (`~/.local/share/deskai/deskai.sock`) and HTTP bridge (`http://127.0.0.1:8765`) serve concurrent requests.
+5. Responses stream token-by-token from local Ollama or configured cloud APIs; `deskai-study` queries also append structured Markdown notes to `~/DeskAI_Notes/`.
 
 ---
 
 ## Tech Stack
 
 | Layer | Technology |
-|------|------------|
+| :--- | :--- |
 | Language | Python 3.10+ (tested on 3.10–3.12) |
-| OS | Linux |
-| Display Server | X11 |
-| Runtime | Python venv |
-| OCR | Tesseract |
-| ML / Embeddings | PyTorch, SentenceTransformers |
-| LLM (Offline) | Ollama (phi3:mini) |
-| LLM (Online) | OpenAI API / Gemini API (optional) |
-| IPC | UNIX domain sockets |
-| Service Manager | systemd (user service) |
+| OS / Display | Linux (X11 via `python-xlib`) |
+| OCR | Tesseract (`pytesseract`) + OpenCV `64×64` frame-diff filtering |
+| ML / Embeddings | PyTorch (CPU-only wheel in `install.sh`), `all-MiniLM-L6-v2` (SentenceTransformers) |
+| LLM (Offline) | Ollama (`phi3:mini`, `keep_alive=30m`, `num_ctx=2048`) |
+| LLM (Online, optional) | Google Gemini (`google-genai` fallback cascade) / OpenAI (`openai`) |
+| IPC / Bridge | UNIX domain sockets + Python stdlib `ThreadingHTTPServer` (OpenAI SSE & Ollama `/api/tags`) |
+| On-Screen Overlay Client | [Definer](https://github.com/lumetrium/definer) (X11 popup, PDF/EPUB reader, PaddleOCR overlay) |
+| Service Manager | `systemd` (user service) |
 
 ---
 
 ## Core Concepts
 
-### Daemon State
-A persistent global state tracks:
-- Screen context
-- Window Under Cursor
-- Text streaks
-- Last interaction metadata
-- Internet status
+### Daemon State & Perception
+A thread-safe `GlobalState` ([state.py](state.py)) tracks:
+- `context` (`ScreenContext` label + confidence, smoothed by streak hysteresis)
+- `text` (up to `3000` characters of visible OCR text)
+- `window_id`, `window_title`, and `last_capture_time`
+- `last_text_hash` (avoids re-running PyTorch classification on identical text)
 
-### Streaming First
-Responses are streamed token-by-token.  
-No buffering. No waiting for full output.
+To keep context accurate when using an on-screen popup:
+- **Overlay Filtering ([daemon/window_filter.py](daemon/window_filter.py)):** DeskAI ignores Definer's popup and settings windows (`Definer · Search`, `Definer · Options`, `Definer`) so context stays locked to the underlying PDF/IDE/terminal, while still capturing `Definer · Reader`.
+- **Frame-Change Detection ([daemon/frame_diff.py](daemon/frame_diff.py)):** Downsamples each captured frame to `64×64` grayscale and skips `pytesseract` + ML inference when mean pixel change is `< 1.5`.
+
+### Automatic Study Notes
+When using the `deskai-study` virtual model, [notes/study_notes.py](notes/study_notes.py) dynamically extracts the document name from the active window title (supporting `.pdf`, `.epub`, and `.xopp` titles across Xournal++, Evince, Okular, Zathura, Chrome, Firefox, VS Code, and Definer Reader) and appends formatted Markdown entries to `~/DeskAI_Notes/<document_name>.md`.
 
 ### Privacy (Local-First)
+By default, DeskAI runs 100% locally:
+- No telemetry or background analytics
+- No external HTTP calls in offline mode
+- If an online LLM key (Gemini / OpenAI) is configured in `llm_providers.csv` (or environment variables), only the active prompt + captured OCR context is sent when online.
 
-By default, DeskAI runs fully locally:
-- No telemetry
-- No background analytics
-- No external HTTP calls (offline mode)
-
-If you enable an online LLM provider (OpenAI / Gemini), DeskAI will send only the captured OCR text + context needed for the requested task.
+---
 
 ## Installation
 
-DeskAI is installed using **install.sh**, which configures everything correctly.
-
 ### Requirements
-- Linux
+- Linux with X11
 - Python 3.10+
-- systemd user sessions
-- curl
+- `systemd` user sessions
+- `tesseract-ocr`, `curl`, `git-lfs`
 
 ### Install
 
@@ -155,104 +156,145 @@ chmod +x install.sh
 
 ### What `install.sh` Does
 
-- Creates a Python virtual environment (`./venv/`)
-- Installs all Python dependencies (`requirements.txt`)
-- Installs Ollama (only if missing)
-- Starts the Ollama server (`ollama serve`) in the background
-- Waits until the Ollama API is reachable
-- Pulls the default local model (`phi3:mini`)
-- Installs `deskai.service` and `ollama.service` into `~/.config/systemd/user/`
-- Reloads systemd, enables the services, and starts DeskAI automatically on login
+- Syncs runtime files to `~/.local/share/deskai/` (excluding `.git`, `venv`, `all-MiniLM-L6-v2`, `confi.txt`, and existing `llm_providers.csv` so reinstalls preserve API keys and stay compact)
+- Shallow-clones `sentence-transformers/all-MiniLM-L6-v2` (and strips its `.git` LFS cache)
+- Creates `./venv/` and installs **CPU-only PyTorch** (`--index-url https://download.pytorch.org/whl/cpu`) plus `requirements.txt` dependencies
+- Prompts for optional Google Gemini / OpenAI API keys (`llm_providers.csv`)
+- Installs Ollama if missing, starts `ollama serve`, and pulls `phi3:mini`
+- Installs and enables `deskai.service` and `ollama.service` in `~/.config/systemd/user/`
 - Installs the `deskai` CLI wrapper into `~/.local/bin/deskai`
-- Prompts the user for an API key (for optional online LLM mode) and stores it for runtime usage
+
+---
 
 ## Commands & CLI Usage
 
-#### deskai read
-Reads the current ScreenContext.
+### `deskai read`
+Prints the current tracked value, workspace context label, and active window title.
 
 ### Run a Task
-Commands demonstrate intent routing and streaming execution rather than end-user features.
-
 ```bash
 deskai stream summarize
 deskai stream explain_error
 ```
 
-> **Note:** `deskai stream search` is currently under development and not yet functional.
+> **Note:** `deskai stream search` opens a browser search query rather than streaming LLM tokens.
 
-### Check Service
-
+### Check Service & Logs
 ```bash
 systemctl --user status deskai
-```
-
-### Restart and Stop
-
-```bash
 systemctl --user restart deskai
 systemctl --user stop deskai
-```
-
-### Logs
-
-```bash
 journalctl --user -u deskai -f
 ```
 
 ---
 
+## Definer Desktop Integration
+
+DeskAI pairs directly with **[Definer](https://github.com/lumetrium/definer)** by exposing an OpenAI-compatible and Ollama-discoverable streaming HTTP bridge at `http://127.0.0.1:8765` (with CORS enabled).
+
+### Supported HTTP Endpoints
+- `GET /health` — daemon health, internet flag, virtual models, and latest context snapshot
+- `GET /api/tags` — Ollama-format model list for automatic model discovery
+- `GET /v1/models` — OpenAI-format model list
+- `POST /v1/chat/completions` — streaming (`text/event-stream`) and non-streaming completions with automatic desktop context injection
+
+Verify the bridge is running:
+```bash
+curl -s http://127.0.0.1:8765/health
+```
+
+### Setup in Definer
+1. Open **Definer Options → Sources → AI → GENERAL** (or expand a specific prompt under **PROMPTS** such as **Explainer**).
+2. Configure:
+   - **Provider (Recommended):** `Ollama`
+   - **API Host:** `http://127.0.0.1:8765`
+   - **API Key:** *(not required)*
+   - **Model:** choose one of the DeskAI virtual models below
+   - *(Alternative: Provider `Custom`, Endpoint `http://127.0.0.1:8765/v1`, API Key `deskai`.)*
+
+### Virtual Models
+
+| Model ID | Behavior |
+| :--- | :--- |
+| `deskai-context` | Explains the highlighted term or follow-up question using the active non-Definer window title, workspace class, and visible OCR text; automatically routes online (Gemini/OpenAI) or offline (Ollama). |
+| `deskai-study` | Structured study definition + intuition + contextual tie-in, and automatically appends Markdown notes to `~/DeskAI_Notes/<document_name>.md`. |
+| `deskai-debug` | Debugging assistant tailored for highlighted tracebacks or code snippets using visible terminal/editor context. |
+| `deskai-offline` | Forces local Ollama (`phi3:mini`) inference with active desktop context even when online. |
+
+---
+
+## Configuration & Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `DESKAI_HTTP_HOST` | `127.0.0.1` | Bind host for the HTTP bridge |
+| `DESKAI_HTTP_PORT` | `8765` | Bind port for the HTTP bridge |
+| `DESKAI_NOTES_DIR` | `~/DeskAI_Notes` | Output directory for `deskai-study` Markdown notes |
+| `DESKAI_OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps `phi3:mini` loaded in memory/VRAM |
+| `DESKAI_OLLAMA_NUM_CTX` | `2048` | Ollama context window size |
+| `GEMINI_API_KEY` | *(from `llm_providers.csv`)* | Fallback Gemini API key if not set in CSV |
+| `OPENAI_API_KEY` | *(from `llm_providers.csv`)* | Fallback OpenAI API key if not set in CSV |
+
+---
+
 ## Services & Startup
 
-DeskAI installs two user services:
-
+DeskAI installs user services in `~/.config/systemd/user/`:
 - `deskai.service`
 - `ollama.service`
 
-They live in:
-```
-~/.config/systemd/user/
-```
+`deskai.service` is enabled automatically and starts on login.
 
-They are enabled automatically and start on login.
+---
+
+## Testing
+
+Run the unit and HTTP bridge integration suite (uses an in-process mock LLM and temporary notes directory):
+
+```bash
+python3 -m unittest discover -s tools -p 'test_http_bridge.py' -v
+```
 
 ---
 
 ## Error Handling Philosophy
 
-- `BrokenPipeError` is expected when clients exit early
-- Daemon never crashes on client failure
-- Restart handled by systemd
-- Streaming errors are logged, not fatal
+- `BrokenPipeError` / `ConnectionResetError` are handled cleanly when CLI or HTTP clients disconnect mid-stream
+- Daemon perception loop catches transient X11 errors without crashing background tracking
+- `systemd` handles automatic restart on failure
 - Client lifecycle is fully decoupled from daemon state
 
 ---
 
 ## Project Structure
 
-```
+```text
 deskai/
-├── main.py
-├── client.py
-├── state.py
-├── llm_providers.csv    # API key config (genai / openai)
+├── main.py                        # UNIX socket server + thread orchestration
+├── client.py                      # Lightweight CLI client
+├── state.py                       # Thread-safe GlobalState and InternetState
+├── llm_providers.csv              # API key config (genai / openai)
 │
 ├── capture/
-│   ├── backend.py
-│   ├── screen.py
-│   └── windows.py
+│   ├── backend.py                 # Display server detection (X11 / Wayland)
+│   ├── screen.py                  # In-memory X11 window frame capture
+│   └── windows.py                 # Active window under cursor (ID, title, PID)
 │
 ├── context_model/
-│   ├── context_classifier.pt  # trained model weights
+│   ├── context_classifier.pt      # Trained PyTorch classifier weights
 │   ├── dataset.py
-│   ├── infer.py
+│   ├── infer.py                   # Offline SentenceTransformer + classifier inference
 │   ├── model.py
 │   ├── train.py
 │   └── type.py
 │
 ├── daemon/
-│   ├── loop.py
-│   └── internet_check.py
+│   ├── frame_diff.py              # 64x64 grayscale frame-change detection
+│   ├── http_bridge.py             # OpenAI/Ollama-compatible SSE HTTP bridge
+│   ├── internet_check.py          # Periodic connectivity probe
+│   ├── loop.py                    # Main X11 -> OCR -> Context perception loop
+│   └── window_filter.py           # Filters Definer popup/options overlays
 │
 ├── dataset/
 │   └── data.json
@@ -268,61 +310,55 @@ deskai/
 │       └── executor.py
 │
 ├── llm/
-│   ├── factory.py
-│   ├── genai_clint.py
-│   ├── local.py
-│   └── openai_clint.py
+│   ├── factory.py                 # Online/offline provider selection
+│   ├── genai_clint.py             # Gemini streaming client with model fallback
+│   ├── local.py                   # Ollama streaming client (keep_alive + num_ctx)
+│   └── openai_clint.py            # OpenAI streaming client
+│
+├── notes/
+│   ├── __init__.py
+│   └── study_notes.py             # Dynamic document naming & Markdown note writer
 │
 ├── ocr/
 │   ├── engine.py
 │   ├── postprocess.py
 │   └── types.py
 │
-├── tools/               # development / debug utilities
+├── tools/                         # Tests & development utilities
 │   ├── data_generator.py
 │   ├── dataset_test.py
 │   ├── debug_capture.py
 │   ├── infer_test.py
-│   └── req.py
+│   ├── req.py
+│   └── test_http_bridge.py
 │
-├── deskai.sh            # CLI wrapper
-├── install.sh           # Installer
-├── deskai.service       # systemd service
-├── ollama.service
+├── deskai.sh                      # CLI wrapper
+├── install.sh                     # Installer
+├── deskai.service                 # systemd user service
+├── ollama.service                 # systemd user service
+├── future_plan.md                 # C++17/20 & ROS2 migration roadmap
 └── requirements.txt
 ```
 
 ---
 
-## Development Notes
+## Known Limitations
 
-This project intentionally avoids:
-- Framework-heavy abstractions
-- Cloud dependencies
-- GUI complexity
-
-It focuses on:
-- OS-level correctness
-- Robust streaming
-- Process lifecycle management
+- Linux systems using X11 only (Wayland screen capture is not yet implemented)
+- Requires `systemd` user sessions for background service management
+- Local LLM latency depends on hardware (first cold-load of `phi3:mini` takes longer before staying warm)
+- Continuous OCR still runs every 2s when the window under cursor is actively animating/scrolling (on-demand-only OCR is planned)
 
 ---
 
-## Known Limitations
-
-- Linux systems using X11 only
-- Requires systemd user sessions
-- LLM latency depends on model size
-- No sandboxing between intents
-- No GUI feedback
-
-
 ## Future Work
 
-- Lightweight GUI overlay as an alternate client to the existing daemon
-- Plugin-based intent system with explicit isolation boundaries
-- Multi-model routing within the daemon for heterogeneous workloads
-- Persistent state storage decoupled from daemon process lifetime
+- Native C++17/20 migration (`libtesseract`, `Xlib`/`XCB`, ONNX/LibTorch, `epoll` UDS server) as detailed in [future_plan.md](future_plan.md)
+- Optional on-demand-only OCR mode triggered strictly by incoming HTTP/CLI queries
+- Wayland capture backend support
+- Decoupled persistent state / vector memory across sessions
+
+---
 
 ## License
 
@@ -334,7 +370,6 @@ MIT License
 
 Chaitanya Parate  
 Built as a systems-level project focused on:
-
-- systemd
-- Linux services
-- Streaming LLM inference
+- `systemd` and Linux background services
+- IPC & streaming LLM inference
+- Context-aware desktop intelligence

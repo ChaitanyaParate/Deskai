@@ -20,7 +20,11 @@ def route_intent(user_command, context):
         ]
 
     # ---- Explain error ----
-    if (context.label in ["terminal", "code_editor"] and cmd in ["explain_error", "explain", "explain error", "error"]):
+    if (
+        context is not None
+        and context.label in ["terminal", "code_editor"]
+        and cmd in ["explain_error", "explain", "explain error", "error"]
+    ):
         return "explain_error"
 
 

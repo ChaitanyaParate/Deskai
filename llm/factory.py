@@ -1,23 +1,42 @@
 from llm.local import LocalLLM
 
-from llm.genai_clint import GeminiClient
-from llm.openai_clint import OpenAIClient
-
 import csv
 import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+PROVIDERS_CSV_PATH = BASE_DIR / "llm_providers.csv"
+
 
 def get_llm():
     keys = {}
-    with open("llm_providers.csv") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            keys[row["Agent"]] = row["Key"].strip()
+    if PROVIDERS_CSV_PATH.exists():
+        with open(PROVIDERS_CSV_PATH, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                agent = (row.get("Agent") or "").strip()
+                key = (row.get("Key") or "").strip()
+                if agent:
+                    keys[agent] = key
 
-    if keys.get("genai"):
-        return GeminiClient(api_key=keys["genai"])
-    if keys.get("openai"):
-        return OpenAIClient(api_key=keys["openai"])
+    genai_key = keys.get("genai") or os.environ.get("GEMINI_API_KEY", "").strip()
+    if genai_key:
+        try:
+            from llm.genai_clint import GeminiClient
+            return GeminiClient(api_key=genai_key)
+        except ImportError:
+            pass
+
+    openai_key = keys.get("openai") or os.environ.get("OPENAI_API_KEY", "").strip()
+    if openai_key:
+        try:
+            from llm.openai_clint import OpenAIClient
+            return OpenAIClient(api_key=openai_key)
+        except ImportError:
+            pass
+
     return LocalLLM()
+
 
 def get_local_llm():
     return LocalLLM()
