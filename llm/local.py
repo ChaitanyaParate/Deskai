@@ -3,8 +3,8 @@ import os
 import requests
 # ------------ LocalLLM Class for prediction -------------------
 class LocalLLM:
-    def __init__(self, model="phi3:mini"):
-        self.model = model
+    def __init__(self, model=None):
+        self.model = model or os.environ.get("DESKAI_OLLAMA_MODEL", "qwen2.5:3b")
         self.url = "http://localhost:11434/api/generate"
         print("[deskai] Model Initialized", flush=True)
 

@@ -18,6 +18,8 @@ from daemon.window_filter import is_ignored_window
 from intent.executor.handlers.search import handle_search
 from intent.router.router import route_intent
 from notes.study_notes import sanitize_source_name, save_study_note
+from overlay.client_api import check_health, save_note_api, stream_chat
+from overlay.selection import normalize_selection_text
 from state import GlobalState, InternetState
 
 
@@ -25,6 +27,7 @@ class FakeLLM:
     def __init__(self, recorder, force_local):
         self.recorder = recorder
         self.force_local = force_local
+        self.model = "fake-local-3b" if force_local else "fake-qwen2.5:3b"
 
     def generate_stream(self, prompt: str):
         self.recorder.append({"prompt": prompt, "force_local": self.force_local})
@@ -32,7 +35,7 @@ class FakeLLM:
         yield "computes weighted context."
 
 
-class TestDeskAIDefinerBridge(unittest.TestCase):
+class TestDeskAIHTTPBridge(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.old_notes_dir = os.environ.get("DESKAI_NOTES_DIR")
@@ -81,13 +84,15 @@ class TestDeskAIDefinerBridge(unittest.TestCase):
         return f"http://127.0.0.1:{self.port}{path}"
 
     def test_window_filter(self):
-        self.assertTrue(is_ignored_window("Definer · Search"))
-        self.assertTrue(is_ignored_window("Definer"))
-        self.assertTrue(is_ignored_window("Definer · Options"))
-        self.assertTrue(is_ignored_window("  definer options "))
+        self.assertTrue(is_ignored_window("DeskAI · Lookup"))
+        self.assertTrue(is_ignored_window("DeskAI · Snip"))
+        self.assertTrue(is_ignored_window("DeskAI"))
+        self.assertFalse(is_ignored_window("deskai - Antigravity IDE - main.py"))
         self.assertFalse(is_ignored_window("Attention Is All You Need.pdf - Evince"))
-        self.assertFalse(is_ignored_window("Definer · Reader"))
-        self.assertFalse(is_ignored_window("paper.pdf - Definer · Reader"))
+
+    def test_normalize_selection_text(self):
+        raw = "kine-\n  matics\u00ad   and   \t dynamics"
+        self.assertEqual(normalize_selection_text(raw), "kinematics and dynamics")
 
     def test_frame_diff_skips_static_and_detects_change(self):
         import numpy as np
@@ -206,6 +211,8 @@ class TestDeskAIDefinerBridge(unittest.TestCase):
         self.assertEqual(len(self.recorded_calls), 1)
         prompt = self.recorded_calls[0]["prompt"]
         self.assertFalse(self.recorded_calls[0]["force_local"])
+        self.assertNotIn("[DeskAI Mode:", prompt)
+        self.assertIn("Answer the user's latest follow-up question directly", prompt)
         self.assertIn(self.state.window_title, prompt)
         self.assertIn(self.state.text, prompt)
         self.assertIn("What is Scaled Dot-Product Attention?", prompt)
@@ -267,6 +274,41 @@ class TestDeskAIDefinerBridge(unittest.TestCase):
         with urllib.request.urlopen(req2) as resp:
             self.assertEqual(resp.status, 200)
         self.assertTrue(self.recorded_calls[-1]["force_local"])
+
+    def test_eli5_and_overlay_client_api_and_save_note_endpoint(self):
+        self.assertIn("deskai-eli5", DESKAI_MODELS)
+        base_url = self._url("")
+
+        health = check_health(base_url=base_url)
+        self.assertEqual(health["status"], "ok")
+        self.assertIn("deskai-eli5", health["models"])
+        self.assertEqual(health["active_model"], "fake-qwen2.5:3b")
+        self.assertEqual(health["local_model"], "fake-local-3b")
+
+        seen_backend = []
+        chunks = list(
+            stream_chat(
+                "deskai-eli5",
+                [{"role": "user", "content": "Jacobian"}],
+                base_url=base_url,
+                on_backend_model=seen_backend.append,
+            )
+        )
+        self.assertEqual(seen_backend, ["fake-qwen2.5:3b"])
+        self.assertEqual("".join(chunks), "Attention computes weighted context.")
+        self.assertIn("Analogy", self.recorded_calls[-1]["prompt"])
+        self.assertNotIn("[DeskAI Mode:", self.recorded_calls[-1]["prompt"])
+
+        saved_path = save_note_api(
+            term="Homogeneous Transform",
+            explanation="4x4 SE(3) matrix combining rotation and translation.",
+            base_url=base_url,
+        )
+        note_file = Path(saved_path)
+        self.assertTrue(note_file.exists())
+        text = note_file.read_text(encoding="utf-8")
+        self.assertIn("## Homogeneous Transform", text)
+        self.assertIn("4x4 SE(3) matrix", text)
 
 
 if __name__ == "__main__":

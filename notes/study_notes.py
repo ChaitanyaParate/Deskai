@@ -8,8 +8,6 @@ from typing import Optional
 _NOTE_LOCK = threading.Lock()
 
 _VIEWER_SUFFIXES = (
-    " - Definer · Reader",
-    " — Definer · Reader",
     " - Document Viewer",
     " — Document Viewer",
     " - Visual Studio Code",

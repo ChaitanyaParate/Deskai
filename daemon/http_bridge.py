@@ -16,28 +16,75 @@ DEFAULT_PORT = int(os.environ.get("DESKAI_HTTP_PORT", "8765"))
 DESKAI_MODELS = (
     "deskai-context",
     "deskai-study",
+    "deskai-eli5",
     "deskai-debug",
     "deskai-offline",
 )
 
+_BULLET_RULES = (
+    "Act as a clear, patient tutor: explain in simple, plain English — do NOT just paraphrase or repeat "
+    "textbook jargon. Use clean Markdown headings and scannable bullet points (no walls of text), giving "
+    "enough detail to genuinely understand the idea. Never output raw LaTeX (such as \\mathbf{}, \\frac{}{}, "
+    "\\(...\\), or $...$); write math in clean plain/Unicode notation (e.g., p = [px, py, pz], θ, ×, →). "
+    "Ignore unrelated UI chrome or OCR artifacts."
+)
+
 _MODE_INSTRUCTIONS = {
     "deskai-context": (
-        "Explain the user's highlighted term or question clearly. "
-        "Use the active desktop context below when it is relevant to what the user is reading or doing, "
-        "and ignore unrelated UI chrome or OCR artifacts."
+        f"{_BULLET_RULES}\n"
+        "Structure your response as:\n"
+        "### In Plain English\n"
+        "- 2-3 clear bullets explaining the core idea simply.\n"
+        "### Key Terms & Symbols\n"
+        "- Short bullet breakdown of each technical term or symbol mentioned.\n"
+        "### Concrete Example\n"
+        "- 1 short, intuitive real-world or numerical/visual example.\n"
+        "### In This Passage\n"
+        "- 1-2 bullets connecting it to the active document/context (if relevant)."
     ),
     "deskai-study": (
-        "Provide a crisp, well-structured study explanation: "
-        "(1) clear definition, (2) intuitive explanation, and (3) how the concept applies in the visible passage. "
-        "Ignore unrelated UI chrome or OCR artifacts."
+        f"{_BULLET_RULES}\n"
+        "Structure your response as useful study revision notes:\n"
+        "### In Plain English\n"
+        "- 2-3 clear bullets explaining the core idea simply.\n"
+        "### Key Terms & Symbols\n"
+        "- Short bullet breakdown of each technical term or symbol mentioned.\n"
+        "### Concrete Example\n"
+        "- 1 short, intuitive real-world or numerical/visual example.\n"
+        "### Key Takeaway\n"
+        "- 1-2 bullets summarizing why this matters in the active document."
+    ),
+    "deskai-eli5": (
+        f"{_BULLET_RULES}\n"
+        "Explain with zero unnecessary jargon so a complete beginner grasps it immediately:\n"
+        "### Simple Idea\n"
+        "- 2 plain-English bullets explaining what this actually means.\n"
+        "### Everyday Analogy\n"
+        "- 1 concrete, relatable real-world analogy.\n"
+        "### Connecting Back\n"
+        "- 1-2 short bullets tying the analogy back to the visible passage."
     ),
     "deskai-debug": (
-        "Act as a concise debugging assistant. Use the visible terminal or code editor context below "
-        "to explain the error or symbol, identify the likely root cause, and suggest concrete fixes."
+        f"{_BULLET_RULES}\n"
+        "Act as a practical debugging assistant using the visible terminal/editor context:\n"
+        "### What Went Wrong\n"
+        "- Plain-English explanation of the error or symbol.\n"
+        "### Why It Happened\n"
+        "- 1-2 short bullets on the likely root cause.\n"
+        "### How to Fix It\n"
+        "- Concrete step-by-step fix with exact commands or code."
     ),
     "deskai-offline": (
-        "Explain the user's highlighted term or question clearly using local inference. "
-        "Use the active desktop context below when relevant, and ignore unrelated UI chrome or OCR artifacts."
+        f"{_BULLET_RULES}\n"
+        "Structure your response as:\n"
+        "### In Plain English\n"
+        "- 2-3 clear bullets explaining the core idea simply.\n"
+        "### Key Terms & Symbols\n"
+        "- Short bullet breakdown of each technical term or symbol mentioned.\n"
+        "### Concrete Example\n"
+        "- 1 short, intuitive real-world or numerical/visual example.\n"
+        "### In This Passage\n"
+        "- 1-2 bullets connecting it to the active document/context (if relevant)."
     ),
 }
 
@@ -78,11 +125,9 @@ def build_contextual_prompt(model: str, messages: List[Dict[str, Any]], snapshot
     """Build a prompt combining DeskAI mode guidance, conversation messages, and visible desktop context."""
     sections: List[str] = []
 
-    guidance = _MODE_INSTRUCTIONS.get(model, _MODE_INSTRUCTIONS["deskai-context"])
-    sections.append(f"[DeskAI Mode: {model}]\n{guidance}")
-
     system_parts: List[str] = []
     conversation_parts: List[str] = []
+    user_turn_count = 0
     for msg in messages:
         if not isinstance(msg, dict):
             continue
@@ -95,7 +140,18 @@ def build_contextual_prompt(model: str, messages: List[Dict[str, Any]], snapshot
         elif role == "assistant":
             conversation_parts.append(f"Assistant: {text}")
         else:
+            user_turn_count += 1
             conversation_parts.append(f"User: {text}")
+
+    if user_turn_count > 1:
+        guidance = (
+            "Answer the user's latest follow-up question directly as a clear tutor using plain English, "
+            "scannable Markdown bullet points, and a short example if helpful. Never output raw LaTeX "
+            "(use plain/Unicode math instead). Use the conversation and active desktop context only where relevant."
+        )
+    else:
+        guidance = _MODE_INSTRUCTIONS.get(model, _MODE_INSTRUCTIONS["deskai-context"])
+    sections.append(guidance)
 
     if system_parts:
         sections.append("[Client Instructions]\n" + "\n\n".join(system_parts))
@@ -116,6 +172,19 @@ def build_contextual_prompt(model: str, messages: List[Dict[str, Any]], snapshot
 
     sections.append("Assistant:")
     return "\n\n".join(sections)
+
+
+def describe_llm_model(llm: Any) -> str:
+    """Return a concise human-readable model identifier for an LLM client instance."""
+    model = getattr(llm, "model", None)
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    candidates = getattr(llm, "model_candidates", None)
+    if candidates:
+        first = str(candidates[0]).strip()
+        if first:
+            return first
+    return llm.__class__.__name__
 
 
 class DeskAIHTTPServer(ThreadingHTTPServer):
@@ -146,13 +215,22 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Expose-Headers", "X-DeskAI-Backend-Model")
 
-    def _send_json(self, status_code: int, payload: Dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status_code: int,
+        payload: Dict[str, Any],
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
         self._send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
         self.wfile.flush()
@@ -184,11 +262,15 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
             with self.server.internet_state.lock:
                 online = bool(self.server.internet_state.internet)
             snapshot = self.server.state.snapshot()
+            active_model = describe_llm_model(self.server.llm_provider(force_local=False))
+            local_model = describe_llm_model(self.server.llm_provider(force_local=True))
             self._send_json(
                 200,
                 {
                     "status": "ok",
                     "models": list(DESKAI_MODELS),
+                    "active_model": active_model,
+                    "local_model": local_model,
                     "internet": online,
                     "context": snapshot,
                 },
@@ -226,6 +308,10 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip("/") or "/"
+        if path == "/v1/notes/save":
+            self._handle_save_note_endpoint()
+            return
+
         if path not in ("/v1/chat/completions", "/chat/completions"):
             self._send_json(404, {"error": {"message": f"Unknown endpoint: {path}"}})
             return
@@ -276,6 +362,38 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
                 created_ts=created_ts,
             )
 
+    def _handle_save_note_endpoint(self) -> None:
+        body = self._read_json_body()
+        if body is None:
+            self._send_json(400, {"error": {"message": "Invalid JSON request body."}})
+            return
+
+        term = str(body.get("term") or "").strip()
+        explanation = str(body.get("explanation") or "").strip()
+        if not term or not explanation:
+            self._send_json(
+                400,
+                {"error": {"message": "'term' and 'explanation' must be non-empty strings."}},
+            )
+            return
+
+        snapshot = self.server.state.snapshot()
+        window_title = str(body.get("window_title") or snapshot.get("window_title") or "")
+        context_label = str(
+            body.get("context_label") or snapshot.get("context_label") or "unknown"
+        )
+        saved_path = save_study_note(
+            term=term,
+            explanation=explanation,
+            window_title=window_title,
+            context_label=context_label,
+        )
+        if saved_path is None:
+            self._send_json(400, {"error": {"message": "Could not save study note."}})
+            return
+
+        self._send_json(200, {"saved": True, "path": str(saved_path)})
+
     def _write_sse(self, payload: Any) -> None:
         if isinstance(payload, str):
             line = f"data: {payload}\n\n"
@@ -294,11 +412,13 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
         completion_id: str,
         created_ts: int,
     ) -> None:
+        backend_model = describe_llm_model(llm)
         self.send_response(200)
         self._send_cors_headers()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "close")
+        self.send_header("X-DeskAI-Backend-Model", backend_model)
         self.end_headers()
 
         collected_chunks: List[str] = []
@@ -435,6 +555,7 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
                     }
                 ],
             },
+            extra_headers={"X-DeskAI-Backend-Model": describe_llm_model(llm)},
         )
 
 

@@ -113,13 +113,16 @@ if ! curl -sf http://localhost:11434/api/tags >/dev/null; then
 fi
 
 echo "[deskai] Installing Ollama model..."
-ollama pull phi3:mini
+ollama pull qwen2.5:3b
 
 echo "[deskai] Installing systemd user services..."
 mkdir -p "$SYSTEMD_USER_DIR"
 
 sed "s|{{DESKAI_PATH}}|$INSTALL_DIR|g" deskai.service \
   > "$SYSTEMD_USER_DIR/deskai.service"
+
+sed "s|{{DESKAI_PATH}}|$INSTALL_DIR|g" deskai-overlay.service \
+  > "$SYSTEMD_USER_DIR/deskai-overlay.service"
 
 sed "s|{{DESKAI_PATH}}|$INSTALL_DIR|g" ollama.service \
   > "$SYSTEMD_USER_DIR/ollama.service"
@@ -133,8 +136,12 @@ if ! echo "$PATH" | grep -q "$HOME/.local/bin"; then
 fi
 
 systemctl --user daemon-reload
-systemctl --user enable deskai.service
-systemctl --user restart deskai.service
+systemctl --user enable deskai.service deskai-overlay.service
+systemctl --user restart deskai.service deskai-overlay.service
+
+if command -v gsettings >/dev/null 2>&1 && [ -x tools/setup_hotkeys.sh ]; then
+  bash tools/setup_hotkeys.sh || true
+fi
 
 sleep 6
 
