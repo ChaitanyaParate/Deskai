@@ -29,7 +29,6 @@ https://github.com/user-attachments/assets/cab12ec2-8d8d-494d-8067-d2e57aad13ce
 - [Error Handling Philosophy](#error-handling-philosophy)
 - [Project Structure](#project-structure)
 - [Known Limitations](#known-limitations)
-- [Future Work](#future-work)
 - [License](#license)
 
 ---
@@ -400,16 +399,6 @@ deskai/
 - Requires `systemd` user sessions for background service management
 - Local LLM latency depends on hardware (first cold-load of `qwen2.5:3b` takes longer before staying warm in VRAM)
 - Continuous OCR still runs every 2s when the window under cursor is actively animating/scrolling
-
----
-
-## Future Work
-
-- Native C++17/20 migration (`libtesseract`, `Xlib`/`XCB`, ONNX/LibTorch, `epoll` UDS server) as detailed in [future_plan.md](future_plan.md)
-- Optional vision-based region snip (sending cropped diagrams/equations directly to multimodal models)
-- Optional on-demand-only background OCR mode for ~0% CPU even on animated windows
-- Wayland capture backend support
-- Decoupled persistent state / vector memory across sessions
 
 ---
 
