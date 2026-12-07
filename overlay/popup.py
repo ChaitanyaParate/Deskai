@@ -19,6 +19,7 @@ from PyQt5.QtWidgets import (
 from overlay.client_api import check_health, save_note_api, stream_chat
 
 MODES: List[Tuple[str, str]] = [
+    ("Dict", "deskai-dict"),
     ("Explain", "deskai-context"),
     ("Study+Save", "deskai-study"),
     ("ELI5", "deskai-eli5"),
@@ -137,7 +138,7 @@ class DeskAIPopup(QWidget):
         )
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setMinimumSize(380, 280)
-        self.resize(520, 440)
+        self.resize(540, 440)
         self.setStyleSheet(_STYLESHEET)
 
         self._pinned = False

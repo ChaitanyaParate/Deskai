@@ -2,10 +2,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import urlparse
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
 import uuid
 
+from daemon.dictionary import lookup_dictionary_online
 from intent.executor.executor import get_active_llm
 from notes.study_notes import save_study_note
 from state import int_state, shared_data
@@ -14,6 +15,7 @@ DEFAULT_HOST = os.environ.get("DESKAI_HTTP_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("DESKAI_HTTP_PORT", "8765"))
 
 DESKAI_MODELS = (
+    "deskai-dict",
     "deskai-context",
     "deskai-study",
     "deskai-eli5",
@@ -30,6 +32,14 @@ _BULLET_RULES = (
 )
 
 _MODE_INSTRUCTIONS = {
+    "deskai-dict": (
+        f"{_BULLET_RULES}\n"
+        "Act as a fast, concise English & technical dictionary:\n"
+        "- **Word / Term:** Show the term (and pronunciation if known).\n"
+        "- **Part of Speech & Definitions:** 1-3 numbered definitions in simple words.\n"
+        "- **Example:** 1 short example sentence.\n"
+        "- **Synonyms:** Up to 4 common synonyms (if applicable)."
+    ),
     "deskai-context": (
         f"{_BULLET_RULES}\n"
         "Structure your response as:\n"
@@ -198,10 +208,12 @@ class DeskAIHTTPServer(ThreadingHTTPServer):
         state=shared_data,
         internet_state=int_state,
         llm_provider: Optional[Callable[..., Any]] = None,
+        dict_lookup: Optional[Callable[[str], Optional[Tuple[str, str]]]] = None,
     ):
         self.state = state
         self.internet_state = internet_state
         self.llm_provider = llm_provider or get_active_llm
+        self.dict_lookup = dict_lookup or lookup_dictionary_online
         super().__init__(server_address, RequestHandlerClass)
 
 
@@ -304,6 +316,50 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/v1/dictionary":
+            qs = parse_qs(urlparse(self.path).query)
+            q = str((qs.get("q") or [""])[0]).strip()
+            if not q:
+                self._send_json(400, {"error": {"message": "Missing 'q' query parameter."}})
+                return
+            result = self.server.dict_lookup(q)
+            if result:
+                source_name, markdown = result
+                self._send_json(
+                    200,
+                    {
+                        "found": True,
+                        "query": q,
+                        "source": source_name,
+                        "markdown": markdown,
+                    },
+                )
+            else:
+                self._send_json(200, {"found": False, "query": q})
+            return
+
+        if path == "/v1/dictionary":
+            qs = parse_qs(urlparse(self.path).query)
+            q = str((qs.get("q") or [""])[0]).strip()
+            if not q:
+                self._send_json(400, {"error": {"message": "Missing 'q' query parameter."}})
+                return
+            result = self.server.dict_lookup(q)
+            if result:
+                source_name, markdown = result
+                self._send_json(
+                    200,
+                    {
+                        "found": True,
+                        "query": q,
+                        "source": source_name,
+                        "markdown": markdown,
+                    },
+                )
+            else:
+                self._send_json(200, {"found": False, "query": q})
+            return
+
         self._send_json(404, {"error": {"message": f"Unknown endpoint: {path}"}})
 
     def do_POST(self) -> None:
@@ -335,11 +391,35 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
             stream = bool(stream)
 
         snapshot = self.server.state.snapshot()
-        prompt = build_contextual_prompt(model_name, messages, snapshot)
-        llm = self.server.llm_provider(force_local=(model_name == "deskai-offline"))
-
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created_ts = int(time.time())
+
+        if model_name == "deskai-dict":
+            user_turns = [
+                extract_message_text(m.get("content")).strip()
+                for m in messages
+                if isinstance(m, dict)
+                and str(m.get("role") or "user").strip().lower() == "user"
+                and extract_message_text(m.get("content")).strip()
+            ]
+            with self.server.internet_state.lock:
+                is_online = bool(self.server.internet_state.internet)
+            if len(user_turns) == 1 and is_online:
+                hit = self.server.dict_lookup(user_turns[0])
+                if hit:
+                    source_name, markdown = hit
+                    self._send_static_chat(
+                        markdown=markdown,
+                        backend_model=source_name,
+                        model_name=model_name,
+                        stream=stream,
+                        completion_id=completion_id,
+                        created_ts=created_ts,
+                    )
+                    return
+
+        prompt = build_contextual_prompt(model_name, messages, snapshot)
+        llm = self.server.llm_provider(force_local=(model_name == "deskai-offline"))
 
         if stream:
             self._handle_streaming_chat(
@@ -401,6 +481,83 @@ class DeskAIHTTPHandler(BaseHTTPRequestHandler):
             line = f"data: {json.dumps(payload)}\n\n"
         self.wfile.write(line.encode("utf-8"))
         self.wfile.flush()
+
+    def _send_static_chat(
+        self,
+        markdown: str,
+        backend_model: str,
+        model_name: str,
+        stream: bool,
+        completion_id: str,
+        created_ts: int,
+    ) -> None:
+        if not stream:
+            self._send_json(
+                200,
+                {
+                    "id": completion_id,
+                    "object": "chat.completion",
+                    "created": created_ts,
+                    "model": model_name,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": markdown,
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                },
+                extra_headers={"X-DeskAI-Backend-Model": backend_model},
+            )
+            return
+
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-DeskAI-Backend-Model", backend_model)
+        self.end_headers()
+        try:
+            self._write_sse(
+                {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": created_ts,
+                    "model": model_name,
+                    "choices": [
+                        {"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}
+                    ],
+                }
+            )
+            self._write_sse(
+                {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": created_ts,
+                    "model": model_name,
+                    "choices": [
+                        {"index": 0, "delta": {"content": markdown}, "finish_reason": None}
+                    ],
+                }
+            )
+            self._write_sse(
+                {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": created_ts,
+                    "model": model_name,
+                    "choices": [
+                        {"index": 0, "delta": {}, "finish_reason": "stop"}
+                    ],
+                }
+            )
+            self._write_sse("[DONE]")
+        except (BrokenPipeError, ConnectionResetError):
+            print("[deskai] HTTP stream client disconnected", flush=True)
 
     def _handle_streaming_chat(
         self,
@@ -565,6 +722,7 @@ def create_http_server(
     state=shared_data,
     internet_state=int_state,
     llm_provider: Optional[Callable[..., Any]] = None,
+    dict_lookup: Optional[Callable[[str], Optional[Tuple[str, str]]]] = None,
 ) -> DeskAIHTTPServer:
     """Create a configured DeskAI HTTP bridge server instance."""
     return DeskAIHTTPServer(
@@ -573,6 +731,7 @@ def create_http_server(
         state=state,
         internet_state=internet_state,
         llm_provider=llm_provider,
+        dict_lookup=dict_lookup,
     )
 
 

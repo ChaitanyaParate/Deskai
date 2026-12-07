@@ -6,7 +6,14 @@ It runs fully **offline** by default using **local LLMs through Ollama** (`qwen2
 
 ---
 
+## Demo
+
+https://github.com/user-attachments/assets/cab12ec2-8d8d-494d-8067-d2e57aad13ce
+
+---
+
 ## Table of Contents
+- [Demo](#demo)
 - [Overview](#overview)
 - [Why DeskAI?](#why-deskai)
 - [Architecture](#architecture)
@@ -160,6 +167,7 @@ chmod +x install.sh
 ### What `install.sh` Does
 
 - Syncs runtime files to `~/.local/share/deskai/` (excluding `.git`, `venv`, `all-MiniLM-L6-v2`, `confi.txt`, and existing `llm_providers.csv` so reinstalls preserve API keys and stay compact)
+- Automatically installs required system packages via `apt-get` (`git-lfs`, `tesseract-ocr`, `xsel`, `python3-pyqt5`, `python3-venv`, `libnotify-bin`, `curl`)
 - Shallow-clones `sentence-transformers/all-MiniLM-L6-v2` (and strips its `.git` LFS cache)
 - Creates `./venv/` and installs **CPU-only PyTorch** (`--index-url https://download.pytorch.org/whl/cpu`) plus `requirements.txt` dependencies
 - Prompts for optional Google Gemini / OpenAI API keys (`llm_providers.csv`)
@@ -185,7 +193,7 @@ DeskAI's native `PyQt5` overlay ([overlay/app.py](overlay/app.py)) runs continuo
 
 ### Popup Controls & Modes
 - **Header Subtitle:** Displays the actual backend model answering your query alongside the tracked workspace and window title (e.g., `qwen2.5:3b · pdf · *Introduction To Robotics...`).
-- **Mode Pills:** Switch modes on the fly (`Explain`, `Study+Save`, `ELI5`, `Debug`, `Offline`) — responses are formatted in clear, plain-English Markdown bullet points with no raw LaTeX.
+- **Mode Pills:** Switch modes on the fly (`Dict`, `Explain`, `Study+Save`, `ELI5`, `Debug`, `Offline`) — `Dict` checks live Dictionary/Wikipedia first for instant definitions and falls back offline to `qwen2.5:3b`, while explanation modes format answers in plain-English Markdown bullets with no raw LaTeX.
 - **Follow-Up Chat:** Ask follow-up questions in the bottom input bar while preserving conversation and page context.
 - **Actions:** `Pin` (keep visible on focus loss), `Copy`, `Save` (writes immediately via `POST /v1/notes/save`), and `Esc` / `×` (cancel stream & hide).
 
@@ -231,6 +239,7 @@ DeskAI exposes an OpenAI-compatible and Ollama-discoverable streaming HTTP bridg
 - `GET /v1/models` — OpenAI-format model list
 - `POST /v1/chat/completions` — streaming (`text/event-stream`) and blocking completions with automatic desktop context injection and `X-DeskAI-Backend-Model` response header
 - `POST /v1/notes/save` — saves a `{term, explanation}` entry to `~/DeskAI_Notes/<document_name>.md`
+- `GET /v1/dictionary?q=<term>` — fast online dictionary/Wikipedia lookup returning formatted Markdown
 
 Verify the bridge is running:
 ```bash
@@ -241,6 +250,7 @@ curl -s http://127.0.0.1:8765/health
 
 | Model ID | Behavior |
 | :--- | :--- |
+| `deskai-dict` | Fast dictionary lookup (online DictionaryAPI / Wikipedia summary first, transparent fallback to local Ollama offline or for multi-sentence passages). |
 | `deskai-context` | Explains the highlighted term or follow-up question in plain English with symbols breakdown and example using active desktop context; automatically routes online (Gemini/OpenAI) or offline (Ollama). |
 | `deskai-study` | Structured study revision notes (`In Plain English`, `Key Terms & Symbols`, `Concrete Example`, `Key Takeaway`), and automatically appends notes to `~/DeskAI_Notes/<document_name>.md`. |
 | `deskai-eli5` | Zero-jargon beginner explanation with an everyday analogy tied back to the visible passage. |
@@ -318,6 +328,7 @@ deskai/
 │   └── type.py
 │
 ├── daemon/
+│   ├── dictionary.py              # Hybrid DictionaryAPI + Wikipedia summary lookup
 │   ├── frame_diff.py              # 64x64 grayscale frame-change detection
 │   ├── http_bridge.py             # OpenAI/Ollama-compatible SSE HTTP bridge
 │   ├── internet_check.py          # Periodic connectivity probe
@@ -366,8 +377,11 @@ deskai/
 │   ├── debug_capture.py
 │   ├── infer_test.py
 │   ├── req.py
-│   ├── setup_hotkeys.sh           # Idempotent GNOME hotkey registration (Alt+D, Ctrl+T)
+│   ├── setup_hotkeys.sh           # Idempotent GNOME hotkey registration (Alt+D, Ctrl+T, Alt+Shift+E)
 │   └── test_http_bridge.py        # Unit & HTTP bridge integration tests
+│
+├── media/
+│   └── deskai_demo.mp4            # Demo video (1.0x speed with hotkey overlays)
 │
 ├── deskai.sh                      # CLI & overlay wrapper
 ├── install.sh                     # Installer

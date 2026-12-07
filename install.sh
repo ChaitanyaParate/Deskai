@@ -22,7 +22,13 @@ rm -rf "$INSTALL_DIR/.git"
 
 cd "$INSTALL_DIR"
 
-sudo apt install git-lfs
+if command -v apt-get >/dev/null 2>&1; then
+    echo "[deskai] Installing system dependencies..."
+    sudo apt-get update
+    sudo apt-get install -y git-lfs tesseract-ocr xsel python3-pyqt5 python3-venv libnotify-bin curl
+else
+    echo "[deskai] apt-get not found; ensure git-lfs, tesseract-ocr, xsel, python3-pyqt5, python3-venv, libnotify-bin, and curl are installed."
+fi
 git lfs install
 if [ ! -d "all-MiniLM-L6-v2" ]; then
     git clone --depth 1 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2

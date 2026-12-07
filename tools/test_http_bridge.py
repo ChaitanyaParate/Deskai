@@ -12,6 +12,11 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from context_model.type import ScreenContext
+from daemon.dictionary import (
+    clean_dictionary_query,
+    format_dictionaryapi_entry,
+    format_wikipedia_summary,
+)
 from daemon.frame_diff import compute_frame_fingerprint, is_frame_unchanged
 from daemon.http_bridge import DESKAI_MODELS, create_http_server
 from daemon.window_filter import is_ignored_window
@@ -59,12 +64,18 @@ class TestDeskAIHTTPBridge(unittest.TestCase):
         def fake_provider(force_local=False):
             return FakeLLM(self.recorded_calls, force_local)
 
+        def fake_dict_lookup(query):
+            if query.strip().lower() == "kinematics":
+                return ("dictionary", "## kinematics\n\n### *noun*\n1. Study of motion.")
+            return None
+
         self.server = create_http_server(
             host="127.0.0.1",
             port=0,
             state=self.state,
             internet_state=self.int_state,
             llm_provider=fake_provider,
+            dict_lookup=fake_dict_lookup,
         )
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -309,6 +320,83 @@ class TestDeskAIHTTPBridge(unittest.TestCase):
         text = note_file.read_text(encoding="utf-8")
         self.assertIn("## Homogeneous Transform", text)
         self.assertIn("4x4 SE(3) matrix", text)
+
+    def test_dictionary_formatters_and_hybrid_routing(self):
+        self.assertEqual(clean_dictionary_query("  kinematics, "), "kinematics")
+        self.assertEqual(clean_dictionary_query("one two three four five six"), "")
+
+        sample_dict = [
+            {
+                "word": "kinematics",
+                "phonetic": "/ˌkɪnəˈmætɪks/",
+                "meanings": [
+                    {
+                        "partOfSpeech": "noun",
+                        "definitions": [
+                            {
+                                "definition": "Branch of mechanics studying motion without forces.",
+                                "example": "Robot arm kinematics.",
+                                "synonyms": ["motion-geometry"],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+        md = format_dictionaryapi_entry(sample_dict)
+        self.assertIn("## kinematics", md)
+        self.assertIn("/ˌkɪnəˈmætɪks/", md)
+        self.assertIn("### *noun*", md)
+        self.assertIn("Branch of mechanics studying motion", md)
+        self.assertIn("**Synonyms:** motion-geometry", md)
+
+        wiki_md = format_wikipedia_summary(
+            {
+                "type": "standard",
+                "title": "Jacobian matrix",
+                "description": "Matrix of first-order partial derivatives",
+                "extract": "In vector calculus, the Jacobian matrix represents best linear approximation.",
+            }
+        )
+        self.assertIn("## Jacobian matrix", wiki_md)
+        self.assertIn("*Matrix of first-order partial derivatives*", wiki_md)
+
+        with urllib.request.urlopen(self._url("/v1/dictionary?q=kinematics")) as resp:
+            self.assertEqual(resp.status, 200)
+            body = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(body["found"])
+        self.assertEqual(body["source"], "dictionary")
+
+        # Online hit bypasses LLM and reports backend model "dictionary"
+        calls_before = len(self.recorded_calls)
+        seen_backend = []
+        chunks = list(
+            stream_chat(
+                "deskai-dict",
+                [{"role": "user", "content": "kinematics"}],
+                base_url=self._url(""),
+                on_backend_model=seen_backend.append,
+            )
+        )
+        self.assertEqual(seen_backend, ["dictionary"])
+        self.assertEqual("".join(chunks), "## kinematics\n\n### *noun*\n1. Study of motion.")
+        self.assertEqual(len(self.recorded_calls), calls_before)
+
+        # Offline falls back cleanly to LLM
+        with self.int_state.lock:
+            self.int_state.internet = False
+        seen_offline = []
+        chunks_offline = list(
+            stream_chat(
+                "deskai-dict",
+                [{"role": "user", "content": "kinematics"}],
+                base_url=self._url(""),
+                on_backend_model=seen_offline.append,
+            )
+        )
+        self.assertEqual(seen_offline, ["fake-qwen2.5:3b"])
+        self.assertEqual("".join(chunks_offline), "Attention computes weighted context.")
+        self.assertEqual(len(self.recorded_calls), calls_before + 1)
 
 
 if __name__ == "__main__":
